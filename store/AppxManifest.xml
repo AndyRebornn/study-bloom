@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ IgnorableNamespaces="uap rescap">
+  <Identity Name="Blooms.StudyBloom" Publisher="CN=463E768A-BF24-4E61-9B7A-35D1742DA52B" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Study Bloom</DisplayName>
+    <PublisherDisplayName>Blooms</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Desktopový študijný priestor s predmetmi, kartičkami a časovačom.</Description>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="sk-SK"/></Resources>
+  <Applications>
+    <Application Id="StudyBloom" Executable="study-bloom.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Study Bloom" Description="Študijný priestor"
+        BackgroundColor="#D8EFFF" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>

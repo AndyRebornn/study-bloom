@@ -1,12 +1,13 @@
 use crate::{
     model::{self, Card, Data, Session, Subject, Tint},
+    motion::{self, Kind, MotionButton},
     theme::*,
     updates::{self, State as UpdateState, Updater},
 };
 use chrono::{Datelike, Local, Utc};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Button, Color32, CursorIcon, FontId, Layout, Rect, RichText,
-    Sense, Stroke, Ui,
+    self, pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Layout, Rect, RichText, Sense,
+    Stroke, Ui,
 };
 use std::{
     collections::VecDeque,
@@ -99,10 +100,18 @@ pub struct StudyBloom {
     save_blocked: bool,
     updater: Updater,
     restart_attempted: bool,
+    brand: egui::TextureHandle,
+    last_page: Page,
+    page_started: Instant,
+    dialog_started: Option<Instant>,
+    review_started: Instant,
+    motion_setting: Option<bool>,
+    #[cfg(feature = "store-art")]
+    capture: Option<ArtCapture>,
 }
 
 impl StudyBloom {
-    pub fn new() -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         let (data, notice, save_blocked) = match model::load() {
             Ok(Some(data)) => (data, None, false),
             Ok(None) => {
@@ -112,7 +121,27 @@ impl StudyBloom {
             }
             Err(error) => (Data::empty(), Some((error, Instant::now())), true),
         };
-        let updater = Updater::new(data.auto_check_updates);
+        Self::from_data(ctx, data, notice, save_blocked)
+    }
+
+    fn from_data(
+        ctx: &egui::Context,
+        data: Data,
+        notice: Option<(String, Instant)>,
+        save_blocked: bool,
+    ) -> Self {
+        let updater = Updater::new(data.auto_check_updates && !cfg!(feature = "store"));
+        let logo = image::load_from_memory(include_bytes!("../assets/study-bloom-128.png"))
+            .expect("embedded Study Bloom icon")
+            .into_rgba8();
+        let brand = ctx.load_texture(
+            "study-bloom-brand",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [logo.width() as usize, logo.height() as usize],
+                logo.as_raw(),
+            ),
+            egui::TextureOptions::LINEAR,
+        );
         Self {
             data,
             page: Page::Overview,
@@ -127,6 +156,14 @@ impl StudyBloom {
             save_blocked,
             updater,
             restart_attempted: false,
+            brand,
+            last_page: Page::Overview,
+            page_started: Instant::now() - Duration::from_secs(1),
+            dialog_started: None,
+            review_started: Instant::now(),
+            motion_setting: None,
+            #[cfg(feature = "store-art")]
+            capture: None,
         }
     }
 
@@ -184,6 +221,7 @@ impl StudyBloom {
     }
 
     fn start_review(&mut self) {
+        self.review_started = Instant::now();
         let now = Utc::now();
         self.queue = self
             .data
@@ -273,9 +311,12 @@ impl StudyBloom {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 12, Color32::from_rgb(35, 68, 120));
-                    bloom_mark(ui.painter(), rect.shrink(5.0), true);
+                    ui.painter().image(
+                        self.brand.id(),
+                        rect,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        WHITE,
+                    );
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
                         ui.label(
@@ -372,22 +413,25 @@ impl StudyBloom {
 
 fn nav_item(ui: &mut Ui, page: Page, selected: bool, running: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-    let fill = if selected {
-        Color32::from_rgb(43, 82, 149)
-    } else if response.hovered() {
-        Color32::from_rgb(28, 54, 96)
-    } else {
-        DARK
-    };
+    let active = motion::animate(ui, response.id.with("selected"), selected);
+    let hover = motion::animate(ui, response.id.with("hover"), response.hovered());
+    let fill = motion::mix(
+        motion::mix(DARK, Color32::from_rgb(28, 54, 96), hover),
+        Color32::from_rgb(43, 82, 149),
+        active,
+    );
     ui.painter().rect_filled(rect, 10, fill);
-    if selected {
+    if active > 0.01 {
         ui.painter().rect_filled(
-            Rect::from_min_size(pos2(rect.left() + 1.0, rect.top() + 11.0), vec2(3.0, 20.0)),
+            Rect::from_center_size(
+                pos2(rect.left() + 2.5, rect.center().y),
+                vec2(3.0, 20.0 * active),
+            ),
             2,
             Color32::from_rgb(115, 193, 255),
         );
     }
-    let color = if selected { WHITE } else { SIDE_TEXT };
+    let color = motion::mix(SIDE_TEXT, WHITE, active);
     icon(
         ui.painter(),
         Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(20.0, 20.0)),
@@ -434,24 +478,24 @@ fn tile_icon(ui: &mut Ui, icon_kind: Icon, foreground: Color32, background: Colo
     );
 }
 
-fn primary(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).size(14.0).strong().color(WHITE))
-        .fill(BLUE)
-        .stroke(Stroke::NONE)
-        .corner_radius(10)
+fn primary(text: &str) -> MotionButton<'_> {
+    MotionButton::new(text, Kind::Primary)
 }
 
-fn secondary(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).size(13.0).strong().color(INK))
-        .fill(WHITE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(10)
+fn secondary(text: &str) -> MotionButton<'_> {
+    MotionButton::new(text, Kind::Secondary)
 }
 
 fn icon_button(ui: &mut Ui, kind: Icon, label: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+    let hover = motion::animate(ui, response.id.with("hover"), response.hovered());
+    let down = motion::animate(
+        ui,
+        response.id.with("press"),
+        response.is_pointer_button_down_on(),
+    );
     ui.painter()
-        .rect_filled(rect, 9, if response.hovered() { PALE_BLUE } else { WHITE });
+        .rect_filled(rect.shrink(down), 9, motion::mix(WHITE, PALE_BLUE, hover));
     ui.painter().rect_stroke(
         rect,
         9,
@@ -462,7 +506,7 @@ fn icon_button(ui: &mut Ui, kind: Icon, label: &str) -> bool {
         ui.painter(),
         Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
         kind,
-        MUTED,
+        motion::mix(MUTED, BLUE, hover),
     );
     response
         .on_hover_cursor(CursorIcon::PointingHand)
@@ -567,15 +611,7 @@ impl StudyBloom {
             );
             hero_art(p, art);
         }
-        let button = Button::new(
-            RichText::new("Začať učenie  →")
-                .size(14.0)
-                .strong()
-                .color(DARK),
-        )
-        .fill(WHITE)
-        .stroke(Stroke::NONE)
-        .corner_radius(10);
+        let button = MotionButton::new("Začať učenie  →", Kind::Hero);
         let button_rect = Rect::from_min_size(
             pos2(hero.left() + 24.0, hero.top() + 143.0),
             vec2(153.0, 36.0),
@@ -668,6 +704,16 @@ impl StudyBloom {
                         .response
                         .interact(Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
+                    let hover =
+                        motion::animate(ui, response.id.with("card-hover"), response.hovered());
+                    if hover > 0.0 {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            16,
+                            Stroke::new(1.0 + hover, motion::mix(BORDER, BLUE, hover * 0.65)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     if response.clicked() {
                         self.card_filter = Some(subject.id);
                         self.reviewing = false;
@@ -920,7 +966,9 @@ impl StudyBloom {
         );
         progress(ui, self.reviewed as f32 / total.max(1) as f32, BLUE, BORDER);
         ui.add_space(12.0);
+        let appearance = entrance(ui.ctx(), self.review_started, self.data.reduce_motion);
         surface().show(ui, |ui| {
+            motion::enter(ui, appearance);
             ui.set_min_width(ui.available_width());
             ui.add_space(25.0);
             ui.vertical_centered(|ui| {
@@ -943,6 +991,7 @@ impl StudyBloom {
                 ui.add_space(16.0);
                 if !self.revealed && ui.add(primary("Odhaliť odpoveď")).clicked() {
                     self.revealed = true;
+                    self.review_started = Instant::now();
                 }
             });
             ui.add_space(25.0);
@@ -957,6 +1006,7 @@ impl StudyBloom {
                     self.queue.pop_front();
                     self.reviewed += 1;
                     self.revealed = false;
+                    self.review_started = Instant::now();
                     self.persist();
                 }
             });
@@ -1135,6 +1185,22 @@ impl StudyBloom {
     fn settings(&mut self, ui: &mut Ui) {
         surface().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("Vzhľad a pohyb")
+                    .size(18.0)
+                    .strong()
+                    .color(INK),
+            );
+            if ui
+                .checkbox(&mut self.data.reduce_motion, "Obmedziť animácie")
+                .changed()
+            {
+                self.persist();
+            }
+        });
+        ui.add_space(12.0);
+        surface().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(RichText::new("Denný cieľ").size(18.0).strong().color(INK));
             ui.label(
                 RichText::new("Koľko času chceš denne venovať učeniu.")
@@ -1161,6 +1227,14 @@ impl StudyBloom {
                     .size(13.0)
                     .color(MUTED),
             );
+            if cfg!(feature = "store") {
+                ui.label(
+                    RichText::new("Aktualizácie tejto verzie spravuje Microsoft Store.")
+                        .color(MUTED),
+                );
+                ui.hyperlink_to("Otvoriť Microsoft Store ↗", updates::STORE_URL);
+                return;
+            }
             if ui
                 .checkbox(
                     &mut self.data.auto_check_updates,
@@ -1270,6 +1344,7 @@ impl StudyBloom {
         });
         ui.add_space(12.0);
         ui.hyperlink_to("Web Study Bloom ↗", updates::WEBSITE);
+        ui.hyperlink_to("Ochrana súkromia ↗", updates::PRIVACY);
     }
 
     fn begin_update(&mut self, version: String) {
@@ -1337,8 +1412,11 @@ fn subject_selector(
 impl StudyBloom {
     fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialog.take() else {
+            self.dialog_started = None;
             return;
         };
+        let started = *self.dialog_started.get_or_insert_with(Instant::now);
+        let appearance = entrance(ctx, started, self.data.reduce_motion);
         let title = match &dialog {
             Dialog::Subject { id, .. } => {
                 if id.is_some() {
@@ -1366,6 +1444,7 @@ impl StudyBloom {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
+                motion::enter(ui, appearance);
                 ui.set_width(350.0);
                 match &mut dialog {
                     Dialog::Subject {
@@ -1433,19 +1512,14 @@ impl StudyBloom {
                         ui.label(message);
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            submit = ui
-                                .add(
-                                    Button::new(RichText::new("Vymazať").color(WHITE))
-                                        .fill(Color32::from_rgb(173, 49, 52))
-                                        .corner_radius(10),
-                                )
-                                .clicked();
+                            submit = ui.add(MotionButton::new("Vymazať", Kind::Danger)).clicked();
                             cancel = ui.add(secondary("Zrušiť")).clicked();
                         });
                     }
                 }
             });
         if submit {
+            self.dialog_started = None;
             match dialog {
                 Dialog::Subject {
                     id,
@@ -1502,6 +1576,8 @@ impl StudyBloom {
             }
         } else if open && !cancel && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dialog = Some(dialog);
+        } else {
+            self.dialog_started = None;
         }
     }
 
@@ -1567,11 +1643,105 @@ impl StudyBloom {
     }
 }
 
+fn entrance(ctx: &egui::Context, started: Instant, reduced: bool) -> f32 {
+    if reduced {
+        return 1.0;
+    }
+    let t = (started.elapsed().as_secs_f32() / 0.24).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    motion::ease(t)
+}
+
+#[cfg(feature = "store-art")]
+struct ArtCapture {
+    directory: std::path::PathBuf,
+    index: usize,
+    frames: u32,
+    requested: bool,
+}
+
+#[cfg(feature = "store-art")]
+impl StudyBloom {
+    pub fn for_store_art(ctx: &egui::Context, directory: std::path::PathBuf) -> Self {
+        let mut data = Data::examples();
+        data.auto_check_updates = false;
+        data.reduce_motion = true;
+        let mut app = Self::from_data(ctx, data, None, false);
+        app.capture = Some(ArtCapture {
+            directory,
+            index: 0,
+            frames: 0,
+            requested: false,
+        });
+        app
+    }
+
+    fn capture_art(&mut self, ctx: &egui::Context) {
+        let Some(mut capture) = self.capture.take() else {
+            return;
+        };
+        let screenshot = ctx.input(|input| {
+            input.events.iter().find_map(|event| {
+                if let egui::Event::Screenshot { image, .. } = event {
+                    Some(image.clone())
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(image) = screenshot {
+            let names = ["01-overview.png", "02-subjects.png", "03-focus.png"];
+            let bytes: Vec<u8> = image
+                .pixels
+                .iter()
+                .flat_map(|pixel| pixel.to_array())
+                .collect();
+            let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+                std::fs::create_dir_all(&capture.directory)?;
+                let png =
+                    image::RgbaImage::from_raw(image.size[0] as u32, image.size[1] as u32, bytes)
+                        .ok_or("Invalid screenshot dimensions")?;
+                png.save(capture.directory.join(names[capture.index]))?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                eprintln!("Store image could not be saved: {error}");
+            }
+            capture.index += 1;
+            if capture.index == names.len() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            self.page = [Page::Overview, Page::Subjects, Page::Focus][capture.index];
+            capture.frames = 0;
+            capture.requested = false;
+        }
+        capture.frames += 1;
+        if capture.frames >= 8 && !capture.requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            capture.requested = true;
+        }
+        ctx.request_repaint();
+        self.capture = Some(capture);
+    }
+}
+
 impl eframe::App for StudyBloom {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.motion_setting != Some(self.data.reduce_motion) {
+            motion::configure(ctx, self.data.reduce_motion);
+            self.motion_setting = Some(self.data.reduce_motion);
+        }
         self.tick(ctx);
         self.update_status(ctx);
         self.sidebar(ctx);
+        if self.last_page != self.page {
+            self.last_page = self.page;
+            self.page_started = Instant::now();
+        }
+        let page_appearance = entrance(ctx, self.page_started, self.data.reduce_motion);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1580,8 +1750,10 @@ impl eframe::App for StudyBloom {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
+                    .id_salt(("main-page", self.page as u8))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        motion::enter(ui, page_appearance);
                         self.header(ui);
                         if self.save_blocked {
                             ui.label(
@@ -1607,6 +1779,8 @@ impl eframe::App for StudyBloom {
                     });
             });
         self.dialogs(ctx);
+        #[cfg(feature = "store-art")]
+        self.capture_art(ctx);
         if let Some((message, _)) = &self.notice {
             egui::Area::new(egui::Id::new("notice"))
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-22.0, -22.0))

@@ -261,29 +261,6 @@ fn ellipse(p: &Painter, center: Pos2, rx: f32, ry: f32, angle: f32, fill: Color3
     p.add(Shape::convex_polygon(points, fill, stroke));
 }
 
-pub fn bloom_mark(p: &Painter, rect: Rect, light: bool) {
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.5;
-    let petal = if light {
-        Color32::from_rgb(157, 211, 255)
-    } else {
-        BLUE
-    };
-    for i in 0..6 {
-        let a = i as f32 * std::f32::consts::TAU / 6.0 - std::f32::consts::FRAC_PI_2;
-        ellipse(
-            p,
-            c + vec2(a.cos(), a.sin()) * r * 0.52,
-            r * 0.44,
-            r * 0.24,
-            a,
-            petal,
-            Stroke::NONE,
-        );
-    }
-    p.circle_filled(c, r * 0.17, if light { WHITE } else { DARK });
-}
-
 pub fn blue_gradient(p: &Painter, rect: Rect, radius: f32) {
     let left = Color32::from_rgb(27, 68, 166);
     let right = Color32::from_rgb(42, 133, 234);

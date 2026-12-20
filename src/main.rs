@@ -1,7 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(all(
+    feature = "distribution",
+    any(target_os = "macos", target_os = "windows")
+))]
+mod branding;
 mod model;
+mod motion;
 mod theme;
 mod updates;
 
@@ -9,40 +15,39 @@ use eframe::egui;
 use std::sync::Arc;
 
 fn app_icon() -> egui::IconData {
-    let size = 64_u32;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 - 31.5;
-            let dy = y as f32 - 31.5;
-            let mut petal = false;
-            for i in 0..6 {
-                let a = i as f32 * std::f32::consts::TAU / 6.0 - std::f32::consts::FRAC_PI_2;
-                let along = dx * a.cos() + dy * a.sin() - 13.0;
-                let across = -dx * a.sin() + dy * a.cos();
-                petal |= (along / 10.0).powi(2) + (across / 5.5).powi(2) < 1.0;
-            }
-            let pixel = if dx * dx + dy * dy < 16.0 {
-                [255, 255, 255, 255]
-            } else if petal {
-                [157, 211, 255, 255]
-            } else {
-                [15, 35, 70, 255]
-            };
-            rgba.extend_from_slice(&pixel);
-        }
-    }
+    let image = image::load_from_memory(include_bytes!("../assets/study-bloom-128.png"))
+        .expect("embedded Study Bloom icon")
+        .into_rgba8();
     egui::IconData {
-        rgba,
-        width: size,
-        height: size,
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
     }
 }
 
 fn main() -> eframe::Result {
+    #[cfg(all(
+        feature = "distribution",
+        any(target_os = "macos", target_os = "windows")
+    ))]
+    branding::refresh_installed_icon();
+    #[cfg(feature = "store-art")]
+    let capture = std::env::args_os()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .find(|args| args[0] == "--store-art")
+        .map(|args| std::path::PathBuf::from(&args[1]));
+    #[cfg(not(feature = "store-art"))]
+    let capture: Option<std::path::PathBuf> = None;
+    let size = if capture.is_some() {
+        [1440.0, 810.0]
+    } else {
+        [1180.0, 800.0]
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 800.0])
+            .with_inner_size(size)
             .with_min_inner_size([900.0, 620.0])
             .with_icon(Arc::new(app_icon())),
         ..Default::default()
@@ -52,7 +57,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
-            Ok(Box::new(app::StudyBloom::new()))
+            #[cfg(feature = "store-art")]
+            if let Some(path) = capture {
+                return Ok(Box::new(app::StudyBloom::for_store_art(&cc.egui_ctx, path)));
+            }
+            Ok(Box::new(app::StudyBloom::new(&cc.egui_ctx)))
         }),
     )
 }

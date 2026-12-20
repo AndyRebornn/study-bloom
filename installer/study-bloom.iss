@@ -21,7 +21,7 @@ WizardStyle=modern
 CloseApplications=yes
 
 [Files]
-Source: "..\target\x86_64-pc-windows-msvc\release\study-bloom.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\packaging\direct\study-bloom.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\study-bloom.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

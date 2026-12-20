@@ -59,6 +59,8 @@ pub struct Data {
     pub contains_examples: bool,
     #[serde(default = "default_auto_check")]
     pub auto_check_updates: bool,
+    #[serde(default)]
+    pub reduce_motion: bool,
 }
 
 fn default_auto_check() -> bool {
@@ -75,6 +77,7 @@ impl Data {
             next_id: 1,
             contains_examples: false,
             auto_check_updates: true,
+            reduce_motion: false,
         }
     }
 

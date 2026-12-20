@@ -7,6 +7,8 @@ use std::{
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "https://github.com/AndyRebornn/study-bloom/releases";
 pub const WEBSITE: &str = "https://andyrebornn.github.io/study-bloom/";
+pub const PRIVACY: &str = "https://andyrebornn.github.io/study-bloom/privacy.html";
+pub const STORE_URL: &str = "https://apps.microsoft.com/detail/9NDK6RXNWDM7";
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 fn target() -> Option<&'static str> {
@@ -25,7 +27,7 @@ fn target() -> Option<&'static str> {
 }
 
 pub fn can_install() -> bool {
-    cfg!(feature = "distribution") && target().is_some()
+    cfg!(feature = "distribution") && !cfg!(feature = "store") && target().is_some()
 }
 
 #[derive(Clone, Debug)]
@@ -70,7 +72,7 @@ impl Updater {
             sender,
             receiver,
         };
-        if auto_check && target().is_some() {
+        if auto_check && !cfg!(feature = "store") && target().is_some() {
             updater.check();
         }
         updater

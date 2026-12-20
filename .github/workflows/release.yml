@@ -39,7 +39,31 @@ jobs:
           rustup default stable
           rustup target add x86_64-pc-windows-msvc
       - name: Build application
-        run: cargo build --release --locked --features distribution --target x86_64-pc-windows-msvc
+        shell: pwsh
+        run: |
+          cargo build --release --locked --features distribution --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force packaging/direct | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/study-bloom.exe packaging/direct/study-bloom.exe
+      - name: Build Microsoft Store edition
+        run: cargo build --release --locked --features store --target x86_64-pc-windows-msvc
+      - name: Package Microsoft Store edition
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse |
+            Where-Object { $_.FullName -match '\\x64\\makeappx.exe$' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw "Windows SDK MakeAppx not found" }
+          python scripts/package-store.py --version $env:APP_VERSION --exe target/x86_64-pc-windows-msvc/release/study-bloom.exe --makeappx $makeappx.FullName --out store-build/Study-Bloom-Store-x64.msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-msix
+          path: store-build/*.msix
+          if-no-files-found: error
       - name: Package Windows
         shell: pwsh
         env:
@@ -53,7 +77,7 @@ jobs:
           }
           & $iscc "/DAppVersion=$env:APP_VERSION" "installer\study-bloom.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -LiteralPath "target\x86_64-pc-windows-msvc\release\study-bloom.exe" -DestinationPath "dist\study-bloom-update-x86_64-pc-windows-msvc.zip"
+          Compress-Archive -LiteralPath "packaging\direct\study-bloom.exe" -DestinationPath "dist\study-bloom-update-x86_64-pc-windows-msvc.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -94,8 +118,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
