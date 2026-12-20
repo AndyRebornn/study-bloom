@@ -1,5 +1,5 @@
-// Older installations update the executable in place. Keep their bundled
-// shortcut and Finder icons in sync when the installation is writable.
+// In-place updates replace the executable. Keep the installation's
+// icons and macOS version information in sync when it is writable.
 #[cfg(all(
     feature = "distribution",
     any(target_os = "macos", target_os = "windows")
@@ -8,8 +8,7 @@ pub fn refresh_installed_icon() {
     use std::{fs, io::Write, path::Path};
 
     fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let temporary =
-            path.with_file_name(format!(".study-bloom-icon-{}.tmp", std::process::id()));
+        let temporary = path.with_file_name(format!(".study-bloom-{}.tmp", std::process::id()));
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -39,11 +38,14 @@ pub fn refresh_installed_icon() {
         let Some(bundle) = contents.parent() else {
             return;
         };
+        let plist_path = contents.join("Info.plist");
+        let Ok(mut plist) = fs::read_to_string(&plist_path) else {
+            return;
+        };
         if macos.file_name() != Some(std::ffi::OsStr::new("MacOS"))
             || contents.file_name() != Some(std::ffi::OsStr::new("Contents"))
             || bundle.extension() != Some(std::ffi::OsStr::new("app"))
-            || !fs::read_to_string(contents.join("Info.plist"))
-                .is_ok_and(|plist| plist.contains("io.studybloom.desktop"))
+            || !plist.contains("io.studybloom.desktop")
         {
             return;
         }
@@ -51,6 +53,21 @@ pub fn refresh_installed_icon() {
         let current = include_bytes!("../assets/study-bloom.icns");
         if fs::read(&icon).is_ok_and(|old| old != current) {
             let _ = replace(&icon, current);
+        }
+        let mut changed = false;
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+            let marker = format!("<key>{key}</key><string>");
+            if let Some(start) = plist.find(&marker).map(|i| i + marker.len()) {
+                if let Some(length) = plist[start..].find("</string>") {
+                    if &plist[start..start + length] != crate::updates::VERSION {
+                        plist.replace_range(start..start + length, crate::updates::VERSION);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let _ = replace(&plist_path, plist.as_bytes());
         }
     }
     #[cfg(target_os = "windows")]
