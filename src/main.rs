@@ -14,6 +14,14 @@ mod updates;
 use eframe::egui;
 use std::sync::Arc;
 
+// An empty icon tells eframe to leave the macOS bundle icon in place.
+// Omitting the icon entirely would make eframe use its own default icon.
+#[cfg(target_os = "macos")]
+fn app_icon() -> egui::IconData {
+    egui::IconData::default()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn app_icon() -> egui::IconData {
     let image = image::load_from_memory(include_bytes!("../assets/study-bloom-128.png"))
         .expect("embedded Study Bloom icon")
