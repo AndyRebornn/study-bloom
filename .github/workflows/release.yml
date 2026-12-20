@@ -1,0 +1,107 @@
+name: Publish desktop release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          with open("Cargo.toml", "rb") as file:
+              version = tomllib.load(file)["package"]["version"]
+          if os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit("Tag must match the Cargo.toml version")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("version=" + version, file=output)
+          PY
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+      - name: Build application
+        run: cargo build --release --locked --features distribution --target x86_64-pc-windows-msvc
+      - name: Package Windows
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $iscc "/DAppVersion=$env:APP_VERSION" "installer\study-bloom.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -LiteralPath "target\x86_64-pc-windows-msvc\release\study-bloom.exe" -DestinationPath "dist\study-bloom-update-x86_64-pc-windows-msvc.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build application
+        run: |
+          cargo build --release --locked --features distribution --target aarch64-apple-darwin
+          cargo build --release --locked --features distribution --target x86_64-apple-darwin
+      - name: Package macOS
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          lipo -create target/aarch64-apple-darwin/release/study-bloom target/x86_64-apple-darwin/release/study-bloom -output "$RUNNER_TEMP/study-bloom"
+          bash scripts/package-macos.sh "$APP_VERSION" "$RUNNER_TEMP/study-bloom"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Study Bloom $GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          fi
